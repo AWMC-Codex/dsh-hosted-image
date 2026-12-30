@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
+import manifest from '../package.json' with { type: 'json' };
 
 import {
   buildRequestBody,
@@ -228,7 +229,7 @@ test('requestHostedImage streams, decodes the image and reports keepalives', asy
     assert.equal(call.headers['idempotency-key'], 'dsh-img-unit-test-0001');
     assert.equal(call.headers.authorization, 'Bearer test-key');
     assert.equal(call.headers.accept, 'text/event-stream');
-    assert.equal(call.headers['user-agent'], 'dsh-hosted-image/0.1.0');
+    assert.equal(call.headers['user-agent'], `dsh-hosted-image/${manifest.version}`);
     assert.equal(call.body.stream, true);
     assert.deepEqual(call.body.tools, [{ type: 'image_generation', size: '1024x1024' }]);
   } finally {

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hosted image generation",
+    "description": "Ask generate_image in chat for one picture. Configure the endpoint, model and main key first. Prompts go to that service and may incur charges. Returns a chat attachment and saves a workspace copy when possible."
+  }
+}
