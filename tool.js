@@ -1,6 +1,4 @@
-// The tool definition itself, with `defineTool` injected so the same code can be
-// exercised by `node --test` (against the dsh-tools copy extracted from app.asar)
-// and by the running harness (which resolves the real package).
+// Both the host and the contract tests supply the public dsh-tools helper.
 
 import {
   BACKGROUNDS,
@@ -47,7 +45,7 @@ export function readConfig(config, env = process.env) {
 /** Session-scoped material for the idempotency key; falls back to the tool call id. */
 function scopeOf(exec) {
   const session = exec?.agent?.session;
-  const id = session?.id ?? session?.sessionId;
+  const id = exec?.agent?.id ?? session?.id ?? session?.sessionId;
   if (typeof id === 'string' && id !== '') return id;
   return typeof exec?.callId === 'string' && exec.callId !== '' ? exec.callId : 'anonymous';
 }
@@ -72,6 +70,7 @@ export function attachmentOf(image) {
     width: image.width,
     height: image.height,
     ...(image.name === undefined ? {} : { name: image.name }),
+    ...(image.originalDimensions === undefined ? {} : { originalDimensions: image.originalDimensions }),
   };
 }
 
@@ -85,6 +84,14 @@ const IMAGE_SCHEMA = {
     width: { type: 'integer', required: true },
     height: { type: 'integer', required: true },
     name: { type: 'string', description: 'Display name of the stored image.' },
+    originalDimensions: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        width: { type: 'integer', required: true },
+        height: { type: 'integer', required: true },
+      },
+    },
   },
 };
 
@@ -222,14 +229,7 @@ export function createToolDefinition(defineTool, ctx, cfg, deps = {}) {
           ? { requestId: outcome.terminalId }
           : {}),
         ...(savedPath === undefined ? {} : { savedPath }),
-        image: {
-          attachmentId: ref.attachmentId,
-          mediaType: ref.mediaType,
-          bytes: ref.bytes,
-          width: ref.width,
-          height: ref.height,
-          ...(ref.name === undefined ? {} : { name: ref.name }),
-        },
+        image: attachmentOf(ref),
       };
     },
   });

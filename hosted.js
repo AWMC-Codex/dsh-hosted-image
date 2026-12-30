@@ -14,6 +14,7 @@
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import manifest from './package.json' with { type: 'json' };
 
 const DEFAULT_TIMEOUT_MS = 270_000;
 const MAX_RESULT_BYTES = 24 * 1024 * 1024;
@@ -24,7 +25,7 @@ const MAX_DIMENSION = 8192;
  * Python-urllib's default one), which sub2api's error mapper reports as a 502
  * "Upstream access forbidden". `node:http` adds no UA, so we must name ourselves.
  */
-export const USER_AGENT = 'dsh-hosted-image/0.1.0';
+export const USER_AGENT = `${manifest.name}/${manifest.version}`;
 
 /** Sizes the contract accepts. It normalises each to a `1K`/`2K`/`4K` resolution hint. */
 export const SIZES = ['1024x1024', '2048x2048', '4096x4096'];

@@ -1,48 +1,7 @@
-// Tool-definition tests.
-//
-// They run against the *real* `@deepseek-ai/dsh-tools`: the schema DSL and the
-// `defineTool` contract are what actually decide whether the harness accepts this
-// tool, so testing against a hand-written stub would prove nothing.
-//
-// `dsh-tools` ships inside the DSH desktop app (in app.asar), so it is not a normal
-// npm dependency. Point `DSH_TOOLS_ROOT` at a directory that contains
-// `node_modules/@deepseek-ai/dsh-tools`, or install the package yourself:
-//
-//     DSH_TOOLS_ROOT=/path/to/extracted/dsh npm test
-//
-// Without it, this file skips instead of failing, so `npm test` still works for
-// someone who only wants the transport tests.
-
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { test } from 'node:test';
-import { pathToFileURL } from 'node:url';
-import { join, resolve } from 'node:path';
-
-const toolsRoot = process.env.DSH_TOOLS_ROOT === undefined ? undefined : resolve(process.env.DSH_TOOLS_ROOT);
-const dshToolsEntry =
-  toolsRoot === undefined ? undefined : join(toolsRoot, 'node_modules/@deepseek-ai/dsh-tools/lib/index.js');
-const hasDshTools = dshToolsEntry !== undefined && existsSync(dshToolsEntry);
-
-const { createToolDefinition, imageEnvelope, readConfig, resolveKeyFromContext } = await import('../tool.js');
-
-if (!hasDshTools) {
-  test('dsh-tools contract tests are skipped', (t) => {
-    t.skip(
-      'set DSH_TOOLS_ROOT to a directory containing node_modules/@deepseek-ai/dsh-tools ' +
-        'to run the defineTool contract tests (see the header of this file)',
-    );
-  });
-}
-
-/** `defineTool` from the real package; only called from tests that assert `hasDshTools`. */
-const { defineTool } = hasDshTools ? await import(pathToFileURL(dshToolsEntry).href) : {};
-
-/** Skip a test body when the real package is unavailable. */
-function requiresDshTools(t) {
-  if (!hasDshTools) t.skip('DSH_TOOLS_ROOT is not set (or dsh-tools is missing there)');
-  return hasDshTools;
-}
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { createToolDefinition, imageEnvelope, readConfig, resolveKeyFromContext } from '../tool.js';
 
 // 1x1 opaque PNG.
 const PNG_1X1 = Buffer.from(
@@ -150,8 +109,7 @@ test('resolveKeyFromContext falls back to a key file and never leaks the value',
 
 // ---------------------------------------------------------------- defineTool contract
 
-test('defineTool accepts the generated definition', (t) => {
-  if (!requiresDshTools(t)) return;
+test('defineTool accepts the generated definition', () => {
   const tool = createToolDefinition(defineTool, fakeContext(), CFG, {
     resolveApiKey: async () => 'k',
     request: async () => { throw new Error('unused'); },
@@ -168,8 +126,7 @@ test('defineTool accepts the generated definition', (t) => {
   assert.equal(tool.output.schema.properties.image.additionalProperties, false);
 });
 
-test('the renderer emits a text envelope plus a real image block', (t) => {
-  if (!requiresDshTools(t)) return;
+test('the renderer emits a text envelope plus a real image block', () => {
   const tool = createToolDefinition(defineTool, fakeContext(), CFG, {
     resolveApiKey: async () => 'k',
     request: async () => { throw new Error('unused'); },
@@ -213,8 +170,7 @@ test('imageEnvelope marks a replayed result', () => {
 
 // ------------------------------------------------------------------- execute wiring
 
-test('execute saves the bytes and returns the structured value', async (t) => {
-  if (!requiresDshTools(t)) return;
+test('execute saves the bytes and returns the structured value', async () => {
   const ctx = fakeContext();
   const requests = [];
   const tool = createToolDefinition(defineTool, ctx, CFG, {
@@ -264,8 +220,7 @@ test('execute saves the bytes and returns the structured value', async (t) => {
   assert.equal(value.savedPath, undefined, 'no workingDirectory service means no workspace copy');
 });
 
-test('execute mirrors the image into the session working directory', async (t) => {
-  if (!requiresDshTools(t)) return;
+test('execute mirrors the image into the session working directory', async () => {
   const { mkdtemp, readFile } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -314,8 +269,7 @@ test('execute mirrors the image into the session working directory', async (t) =
   assert.match(imageEnvelope(value), /<saved>/u);
 });
 
-test('execute keeps the attachment when the workspace copy fails', async (t) => {
-  if (!requiresDshTools(t)) return;
+test('execute keeps the attachment when the workspace copy fails', async () => {
   const base = fakeContext();
   const warnings = [];
   const ctx = {
@@ -353,8 +307,7 @@ test('execute keeps the attachment when the workspace copy fails', async (t) => 
   assert.match(warnings[0], /could not copy it into the workspace/u);
 });
 
-test('execute reuses one idempotency key across retries and forks on regenerate', async (t) => {
-  if (!requiresDshTools(t)) return;
+test('execute reuses one idempotency key across retries and forks on regenerate', async () => {
   const keys = [];
   const tool = createToolDefinition(defineTool, fakeContext(), CFG, {
     resolveApiKey: async () => 'k',
@@ -371,19 +324,22 @@ test('execute reuses one idempotency key across retries and forks on regenerate'
       };
     },
   });
-  const exec = { callId: 'call-a', agent: { session: { id: 's1' } } };
+  const exec = { callId: 'call-a', agent: { id: 's1' } };
 
   await tool.execute({ prompt: 'same prompt' }, exec);
-  await tool.execute({ prompt: 'same prompt' }, exec); // a retry
+  await tool.execute({ prompt: 'same prompt' }, { ...exec, callId: 'call-b' });
   await tool.execute({ prompt: 'same prompt', regenerate: true }, exec);
+  await tool.execute({ prompt: 'same prompt' }, { ...exec, agent: { id: 's2' } });
+  await tool.execute({ prompt: 'same prompt' }, { callId: 'call-c', agent: { session: { id: 's1' } } });
 
   assert.equal(keys[0], keys[1], 'a retry of the same logical request keeps the key');
   assert.notEqual(keys[2], keys[1], 'regenerate must fork to a new key');
+  assert.notEqual(keys[3], keys[0], 'different sessions must not share a key');
+  assert.equal(keys[4], keys[0], 'legacy session handles retain the same key');
   assert.ok(keys.every((key) => key.length <= 128));
 });
 
-test('execute rejects empty prompts and a missing attachment store', async (t) => {
-  if (!requiresDshTools(t)) return;
+test('execute rejects empty prompts and a missing attachment store', async () => {
   const tool = createToolDefinition(defineTool, fakeContext(), CFG, {
     resolveApiKey: async () => 'k',
     request: async () => { throw new Error('must not be called'); },
@@ -403,8 +359,7 @@ test('execute rejects empty prompts and a missing attachment store', async (t) =
   );
 });
 
-test('execute surfaces transport failures without saving anything', async (t) => {
-  if (!requiresDshTools(t)) return;
+test('execute surfaces transport failures without saving anything', async () => {
   const ctx = fakeContext();
   const tool = createToolDefinition(defineTool, ctx, CFG, {
     resolveApiKey: async () => 'k',

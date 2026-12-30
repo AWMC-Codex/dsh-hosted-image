@@ -32,9 +32,10 @@ pi-ai transport, or the server. That is the whole design.
 
 ## Requirements
 
-- DSH desktop **0.2.x** (`@deepseek-ai/dsh-tools` is provided by the app; this plugin
-  declares it as a peer dependency and imports it at runtime).
-- Node **>= 22.19** (uses `node:http`, `node:https`, `node:crypto`, `fetch`-shaped internals).
+- DSH **0.4.0-rc.2** is the tested target. The supported range is `^0.4.0-rc.1`.
+  DSH supplies `@deepseek-ai/dsh-tools` at runtime. For DSH 0.2.x, keep the
+  [previous revision](https://github.com/AWMC-Codex/dsh-hosted-image/tree/4f2a3a7).
+- Node **>= 22.19** for local development.
 - A sub2api deployment with the hosted image tools **enabled**:
   `SUB2API_HOSTED_IMAGE_TOOLS_ENABLED=true`, and a *main key* whose Keys page has a
   hosted-image binding (main key → image key → image model) already configured.
@@ -42,44 +43,29 @@ pi-ai transport, or the server. That is the whole design.
 
 ## Install
 
-1. Put the package where the profile loader can resolve it:
-
-   ```
-   <DSH_HOME>/profiles/<profile>/node_modules/dsh-hosted-image/
-   ```
-
-2. Add it to the profile bundle list in `<DSH_HOME>/profiles/<profile>/package.json`:
-
-   ```json
-   {
-     "dependencies": { "dsh-hosted-image": "0.1.0" },
-     "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "...", "dsh-hosted-image"] } }
-   }
-   ```
-
-3. Store the main key as a credential. Put a reference in
-   `<DSH_HOME>/.credentials.yaml` (or export it in the app environment) — for example the
-   reference `HOSTED_IMAGE_API_KEY` holding the `sk-...` value. The plugin never writes or
-   logs the key.
-
-4. Restart DSH (or just save the profile patch — the profile layer hot-reloads).
-
-Verify: `generate_image` should appear in the tool list, and the profile log should contain
-no `skipping profile bundle "dsh-hosted-image"` line.
+1. Before upgrading, preserve any settings you previously put **inside the old package**.
+   Set `DSH_HOSTED_IMAGE_BASE_URL` (including `/v1`) and `DSH_HOSTED_IMAGE_MODEL` in
+   the environment that launches DSH, or use the profile override below.
+2. Use a DSH credential named `HOSTED_IMAGE_API_KEY` or supply that environment variable
+   to the DSH process. Use the **main** key, not the image key. Never commit a key.
+3. In **Plugins → Add plugin**, enter `github:AWMC-Codex/dsh-hosted-image` or select
+   the absolute path of a local checkout. No manual package copying or build is needed.
+4. Follow the manager's reload instructions. Restart DSH after changing its launch
+   environment. Check for `generate_image` in a new session using a native tool preset.
+   Calling it sends the prompt to the configured service and can incur charges.
 
 ## Configure
 
-The plugin ships `cordis.patch.yml`, which the profile loader reads automatically. Edit the
-`config` block:
+The bundle inserts the row automatically with an empty config. For an explicit override,
+use the existing row ID in the profile's `cordis.patch.yml` (do **not** insert a second
+row). Replace the example endpoint and model. Keep all explicit overrides in one block:
 
 ```yaml
-- insert:
-    - id: dsh-hosted-image
-      name: dsh-hosted-image
-      config:
-        baseURL: https://your-host/v1     # …/v1 of the sub2api deployment
-        model: example-main-model                # the main model that drives the parent turn
-        apiKeyEnv: HOSTED_IMAGE_API_KEY   # credential reference holding the main key
+- id: dsh-hosted-image
+  config:
+    baseURL: https://your-host/v1
+    model: example-main-model
+    apiKeyEnv: HOSTED_IMAGE_API_KEY   # reference only, not the actual key
 ```
 
 | Key | Default | Meaning |
@@ -90,9 +76,9 @@ The plugin ships `cordis.patch.yml`, which the profile loader reads automaticall
 | `apiKeyFile` | `""` | Last-resort file containing the key. Empty in normal use. |
 | `outputDir` | `generated-images` | Sub-directory of the session working directory for the visible copy. |
 | `size` | `1024x1024` | Default size; `1024x1024`, `2048x2048`, or `4096x4096`. |
-| `timeoutMs` | `270000` | HTTP timeout; keep it under the server's 4-minute accepted-operation window. |
+| `timeoutMs` | `270000` | HTTP timeout in milliseconds. |
 
-Every key can also come from the environment: `DSH_HOSTED_IMAGE_BASE_URL`,
+Environment fallbacks for the first five settings, in order: `DSH_HOSTED_IMAGE_BASE_URL`,
 `DSH_HOSTED_IMAGE_MODEL`, `DSH_HOSTED_IMAGE_API_KEY_ENV`, `DSH_HOSTED_IMAGE_API_KEY_FILE`,
 `DSH_HOSTED_IMAGE_OUTPUT_DIR`. Explicit config wins over the environment.
 
@@ -141,10 +127,10 @@ Consequences worth knowing:
 
 Two copies, on purpose:
 
-1. **Attachment store** (authoritative) — `<DSH_HOME>/attachments/...`, content-addressed by
-   sha256. This is what the chat renders and what the model can read back next turn.
-2. **Workspace copy** — `<session cwd>/generated-images/<name>.png`, so the file is easy to
-   find, open in an editor, or commit. The absolute path is reported as `<saved>…</saved>`.
+1. **Chat attachment** — DSH may resize this copy. The plugin preserves the original
+   dimensions reported by DSH alongside the normalized size.
+2. **Workspace copy** — the original response bytes under `<session cwd>/generated-images/`
+   when a local session directory is available. The path is reported as `<saved>…</saved>`.
 
 If the workspace copy fails (read-only checkout, full disk), the image is **not** lost: the
 tool warns once and still returns the attachment.
@@ -153,12 +139,12 @@ tool warns once and still returns the attachment.
 
 | Symptom | Cause |
 | --- | --- |
-| `Upstream access forbidden, please contact administrator` (502) | The upstream rejects requests without a `User-Agent`. The plugin sends `dsh-hosted-image/0.1.0`; a bare client you wrote yourself probably does not. |
+| `Upstream access forbidden, please contact administrator` (502) | Some upstreams reject requests without a `User-Agent`. The plugin sends `dsh-hosted-image/<version>`. |
 | `hosted_image_child_failed` | The image provider call itself failed upstream (timeout, rate limit, unusable account, failover cooldown). Not a plugin fault — retrying with a different prompt often lands on another account. |
 | `hosted_image_idempotency_key_required` | You are calling the endpoint by hand without the header. The plugin always sets it. |
 | `hosted_request_requires_reconciliation` (409) | An earlier attempt with this key is unresolved. Check server-side state; do not re-key. |
 | `ECONNREFUSED 127.0.0.1:…` | `baseURL` points at a local tunnel that is not running. Point it at the public endpoint instead. |
-| The tool never appears | The bundle is not in `dsh.profile.bundles`, or the package is not under the profile's `node_modules`, or the key/`baseURL` config made the plugin disable itself. |
+| The tool never appears | Check that the plugin is enabled and both `baseURL` and `model` are set. A PTC preset exposes tools through `run_code` instead of listing each one directly. |
 | `upstream_stream_truncated` from a *different* plugin | Some ACP/compression plugins replace `globalThis.fetch` and rewrite any URL ending in `/responses`. This plugin deliberately uses `node:http`/`node:https` to stay out of that path — do not "simplify" its transport back to `fetch`. |
 
 ## Design notes
@@ -181,15 +167,14 @@ tool warns once and still returns the attachment.
 ## Tests
 
 ```bash
-npm test                                        # transport tests run; contract tests skip
-DSH_TOOLS_ROOT=/path/to/extracted/dsh npm test  # everything runs
+npm install
+npm test
 ```
 
-`test/tool.test.mjs` runs against the **real** `@deepseek-ai/dsh-tools`, because the schema
-DSL and the `defineTool` contract are what decide whether the harness accepts the tool.
-That package ships inside the DSH app, not on npm, so set `DSH_TOOLS_ROOT` to a directory
-containing `node_modules/@deepseek-ai/dsh-tools`. Without it those tests skip rather than
-fail.
+The dev dependencies pin DSH **0.4.0-rc.2**. Contract tests no longer silently skip.
+`test/bundle.test.mjs` checks the manifest and resources, mounts the plugin in Cordis,
+dispatches through the native registry against a loopback server, reads the resized
+attachment back from DSH, and checks unload/reload. No real credentials or paid calls.
 
 `test/hosted.test.mjs` needs nothing: it starts a local mock of the contract and covers the
 request body, the idempotency derivation, SSE framing (keepalives, multi-line data,
@@ -199,7 +184,7 @@ request body, the idempotency derivation, SSE framing (keepalives, multi-line da
 
 | File | Contents |
 | --- | --- |
-| `index.js` | plugin entry: config, readiness-retrying registration, disable-if-unconfigured |
+| `index.js` | plugin entry: config, scoped registration, disable-if-unconfigured |
 | `tool.js` | tool definition: arguments, output schema, rendering, key resolution, workspace copy |
 | `hosted.js` | the contract: request body, idempotency key, SSE parser, image decode, error mapping |
 | `cordis.patch.yml` | the profile patch that mounts the plugin |
